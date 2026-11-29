@@ -115,3 +115,19 @@ test("road comparison shows real provider shapes and keyboard-selectable cost de
   await expect(page.locator(".road-map .vaayu-route")).toHaveCount(2);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
+test("swaps and society calculations require the user's actual inputs", async ({page}) => {
+  await page.route("**/api/air?**", route=>route.fulfill({json:fixture}));
+  await page.route("**/api/brief", route=>route.fulfill({status:503}));
+  await page.goto("/");
+  await page.getByRole("button",{name:"Swaps & impact"}).click();
+  await expect(page.getByText("Travel CO₂ per round trip",{exact:false})).toHaveCount(0);
+  await expect(page.getByLabel("Participating households")).toHaveValue("");
+  await page.getByLabel("Usual mode").selectOption("car");
+  await page.getByRole("combobox",{name:/^Alternative/}).filter({has:page.locator('option[value="bus"]')}).selectOption("bus");
+  await page.getByLabel("Usual one-way distance (km)").fill("10");
+  await page.getByLabel("Alternative one-way distance (km)").fill("10");
+  await expect(page.getByText(/2.88 → 0.59 kg/)).toBeVisible();
+  await page.getByLabel("Participating households").fill("10");
+  await page.getByLabel("Switch days per month").fill("8");
+  await expect(page.getByText("183.1 kg CO₂ avoided per month.")).toBeVisible();
+});

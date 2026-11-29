@@ -1,6 +1,6 @@
 "use client";
 import { useId, useState } from "react";
-import { Activity, CalendarDays, ChevronDown, Clock3 } from "lucide-react";
+import { Activity, CalendarDays, Clock3 } from "lucide-react";
 import { clockTime, HOUR, localDay, localHour, planDay, type Snapshot } from "../lib/model";
 import type { Slot } from "../lib/planner";
 
@@ -20,7 +20,7 @@ export default function Forecast({s,now,slot,loading}:{s:Snapshot;now:number;slo
   const highlighted=slot && rows.map((r,i)=>r.at>=slot.start && r.at<slot.end?i:-1).filter(i=>i>=0);
   const point=active===null?null:rows[active];
   return <section className="panel forecast"><div className="section-top"><div><div className="eyebrow"><Activity size={14}/> Outdoor outlook</div><h2>Hourly air forecast</h2></div>
-    <label className="select-wrap"><CalendarDays size={15}/><select aria-label="Forecast day" value={period} onChange={e=>{setPeriod(e.target.value as typeof period);setActive(null);}}><option value="day">{now && planDay(now)!==localDay(now)?"Tomorrow":"Today"}</option><option value="next">Following day</option></select><ChevronDown size={14}/></label></div>
+    <label className="select-wrap"><CalendarDays size={15}/><select aria-label="Forecast day" value={period} onChange={e=>{setPeriod(e.target.value as typeof period);setActive(null);}}><option value="day">{now && planDay(now)!==localDay(now)?"Tomorrow":"Today"}</option><option value="next">Following day</option></select></label></div>
     <div className="chart-legend"><span className="legend-line"/>PM2.5 <span className="muted">µg/m³</span>{highlighted && highlighted.length>0 && <span className="window-key">Lower-pollution window</span>}</div>
     {values.length>0?<><div className="plot" onMouseLeave={()=>setActive(null)}><svg viewBox={"0 0 "+width+" "+height} preserveAspectRatio="none" role="img" aria-label={"Modelled hourly particle levels on "+date+". A table follows."} onMouseMove={e=>{const rect=e.currentTarget.getBoundingClientRect();setActive(Math.max(0,Math.min(rows.length-1,Math.round((((e.clientX-rect.left)/rect.width)*width-left)/(right-left)*(rows.length-1)))));}}>
     <defs><linearGradient id={uid} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#61a985" stopOpacity=".27"/><stop offset="100%" stopColor="#61a985" stopOpacity=".015"/></linearGradient></defs>

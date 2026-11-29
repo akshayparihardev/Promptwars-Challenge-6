@@ -28,3 +28,36 @@
 .journey-controls input { width:100%; max-width:11rem; }
 .road-map { height:clamp(240px,45vw,420px); border-radius:12px; margin:12px 0; isolation:isolate; }
 @media(max-width:900px) { .air-bento { grid-template-columns:minmax(0,1fr); } }
+select {
+  appearance:none;
+  min-height:42px;
+  max-width:100%;
+  padding:8px 38px 8px 12px;
+  border:1px solid #b5c5b6;
+  border-radius:11px;
+  background-color:#f6f8f1;
+  background-image:linear-gradient(45deg,transparent 50%,#345d49 50%),linear-gradient(135deg,#345d49 50%,transparent 50%);
+  background-position:right 16px center,right 11px center;
+  background-size:5px 5px;
+  background-repeat:no-repeat;
+  color:#173f34;
+  font-weight:600;
+}
+select:hover { border-color:#668574; background-color:#edf3e8; }
+.select-wrap { padding:0 0 0 12px; background:#f6f8f1; }
+.select-wrap select {
+  background-color:transparent;
+  background-image:linear-gradient(45deg,transparent 50%,#345d49 50%),linear-gradient(135deg,#345d49 50%,transparent 50%);
+  background-position:right 16px center,right 11px center;
+  background-size:5px 5px;
+  background-repeat:no-repeat;
+}
+.form-grid select,.swap-fields input { width:100%; min-width:0; }
+.swap-fields { margin:12px 0; }
+.swap-fields label { min-width:0; }
+@media (forced-colors:active) {
+  select,.select-wrap select { appearance:auto; background-image:none; }
+}
+
+.hero.regional[data-air-risk="high"] { background:linear-gradient(115deg,#fbebd8,#f2e4d7); }
+.hero.regional[data-air-risk="caution"] { background:linear-gradient(115deg,#f7efdc,#e8eddd); }
