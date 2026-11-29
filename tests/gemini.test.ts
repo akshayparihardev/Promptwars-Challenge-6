@@ -33,3 +33,19 @@ it("returns no generated brief if no eligible model is available", async () => {
   expect(calls).toBe(1);
 });
 
+it("retries a rejected Hindi explanation and accepts a grounded pollutant name", async () => {
+  let attempts = 0;
+  const loader = async (input: RequestInfo | URL) => {
+    if (new URL(String(input)).pathname.endsWith("/models")) {
+      return Response.json({models:[{name:"models/gemini-3.5-flash-lite",supportedGenerationMethods:["generateContent"]}]});
+    }
+    attempts++;
+    const explanation = attempts===1
+      ? "यह समय पूरी तरह सुरक्षित है और कोई खतरा नहीं है।"
+      : "PM2.5 का स्तर अधिक है, इसलिए बाहर बिताया जाने वाला समय घटाएँ।";
+    return Response.json({candidates:[{content:{parts:[{text:JSON.stringify({explanation})}]}}]});
+  };
+  expect(await explain({persona:"family",risk:"high",window:false,lang:"hi"},{GEMINI_API_KEY:"fixture"},loader))
+    .toMatchObject({engine:"Gemini",language:"hi"});
+  expect(attempts).toBe(2);
+});

@@ -48,19 +48,27 @@ export async function explain(c: z.infer<typeof briefSchema>, env: Secrets, load
     household:c.persona, language:c.lang, risk:c.risk, evidence,
     trend:evidence?.usual == null || evidence.proposed == null ? "unknown" :
       evidence.proposed < evidence.usual ? "lower" : evidence.proposed > evidence.usual ? "higher" : "unchanged",
-    approvedActions:allowedFacts(c).map(id=>facts[id][c.lang])
+    approvedActions:allowedFacts(c).slice(0,2).map(id=>facts[id][c.lang])
   };
-  const prompt = "Write two natural sentences for the Why this plan card. Explain the trade-off for this household from the evidence. Preserve the essential trip. Explain the given indoor, shift or review decision. Review means no change is recommended yet. Describe exposure direction only when known. If the source is modelled, call it a forecast. With unavailable data, acknowledge uncertainty. Do not add advice, quantities, clock times, guarantees, medical claims, links, or headings. Describe reduced outdoor exposure only. Indoor air quality and health outcomes are unknown. Output only the explanation in the requested language. " + JSON.stringify(context);
+  const prompt = [
+    c.lang==="hi" ? "केवल देवनागरी हिन्दी में आसान भाषा में जवाब दें।" : "Answer in plain English.",
+    "Write one or two short sentences. State the given plan and its reason using only the data below.",
+    "The risk field is the current outdoor pollution risk. A lower outdoor exposure estimate does not mean the current risk is lower.",
+    "Preserve the essential trip. For indoor, explain the value of spending less time outdoors. For shift, explain the forecast comparison. For review, say why the plan remains open.",
+    "Use 'fine particles' or 'कण प्रदूषण'. Avoid digits, times, measurements, health outcomes, and words like safe, safer, or सुरक्षित.",
+    "Describe modelled data as a forecast. Acknowledge missing data when applicable. Return the requested JSON."
+  ].join(" ");
   const spec = {type:"OBJECT",properties:{explanation:{type:"STRING"}},required:["explanation"]};
   const result = await generateRanked(key, {
-    contents:[{parts:[{text:prompt}]}],
+    systemInstruction:{parts:[{text:prompt}]},
+    contents:[{parts:[{text:JSON.stringify(context)}]}],
     generationConfig:{responseMimeType:"application/json",responseSchema:spec,maxOutputTokens:1024,thinkingConfig:{thinkingLevel:"LOW"}}
   }, value => {
-    const parsed = z.object({explanation:z.string().trim().min(35).max(450)}).strict().safeParse(value);
+    const parsed = z.object({explanation:z.string().trim().min(20).max(450)}).strict().safeParse(value);
     if (!parsed.success) return null;
     const text = parsed.data.explanation;
     return acceptsExplanation(text, c.lang) ? text : null;
-  }, loader);
+  }, loader, true);
   if (result) {
     const {selection,model} = result;
     return {text:selection,engine:"Gemini",model,language:c.lang};

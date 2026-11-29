@@ -55,7 +55,7 @@ const responseShape = z.object({candidates:z.array(z.object({
   content:z.object({parts:z.array(z.object({text:z.string().optional(),thought:z.boolean().optional()}))})
 })).min(1)});
 
-export async function generateRanked<T>(key: string, payload: unknown, verify: (value: unknown) => T | null, loader: typeof fetch) {
+export async function generateRanked<T>(key: string, payload: unknown, verify: (value: unknown) => T | null, loader: typeof fetch, retryInvalid = false) {
   let state = states.get(loader);
   if (!state) {
     state = {until:0, models:[...rankedModels], cooldown:new Map()};
@@ -70,26 +70,48 @@ export async function generateRanked<T>(key: string, payload: unknown, verify: (
     await current.discovery;
   }
   const deadline = Date.now() + 24000;
+  let canRetryInvalid = retryInvalid;
   for (const model of current.models) {
     if ((current.cooldown.get(model) ?? 0) > Date.now()) continue;
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     try {
-      const response = await loader(endpoint + "/" + model + ":generateContent", {
+      const options = {
         method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":key},
-        signal:AbortSignal.timeout(Math.min(8000,remaining)), body:JSON.stringify(payload)
+        body:JSON.stringify(payload)
+      };
+      const response = await loader(endpoint + "/" + model + ":generateContent", {
+        ...options, signal:AbortSignal.timeout(Math.min(8000,remaining))
       });
       if (response.status === 401) break;
       if (!response.ok) {
-        const delay = response.status === 429 ?
-          quotaDelay(response.headers.get("Retry-After"), await response.json().catch(() => null)) :
-          [400,403,404].includes(response.status) ? 30 * 60000 : 30000;
-        current.cooldown.set(model,Date.now()+delay);
+        if (response.status !== 400) {
+          const delay = response.status === 429 ?
+            quotaDelay(response.headers.get("Retry-After"), await response.json().catch(() => null)) :
+            [403,404].includes(response.status) ? 30 * 60000 : 30000;
+          current.cooldown.set(model,Date.now()+delay);
+        }
         continue;
       }
-      const parts = responseShape.parse(await response.json()).candidates[0].content.parts;
-      const selection = verify(JSON.parse(parts.filter(part => !part.thought).map(part => part.text ?? "").join("")));
+      async function select(candidate: Response) {
+        const parsed = responseShape.safeParse(await candidate.json());
+        if (!parsed.success) return null;
+        const text = parsed.data.candidates[0].content.parts.filter(part => !part.thought).map(part => part.text ?? "").join("");
+        try { return verify(JSON.parse(text)); } catch { return null; }
+      }
+      const selection = await select(response);
       if (selection) return {selection,model};
+      const retryRemaining = deadline - Date.now();
+      if (canRetryInvalid && retryRemaining > 1000) {
+        canRetryInvalid = false;
+        const retry = await loader(endpoint + "/" + model + ":generateContent", {
+          ...options, signal:AbortSignal.timeout(Math.min(4500,retryRemaining))
+        });
+        if (retry.ok) {
+          const corrected = await select(retry);
+          if (corrected) return {selection:corrected,model};
+        }
+      }
     } catch {
       current.cooldown.set(model, Date.now() + 30000);
     }
