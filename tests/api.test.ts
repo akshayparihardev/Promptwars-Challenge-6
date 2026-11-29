@@ -25,3 +25,10 @@ test("production pages restrict framing, plugins and cross-origin forms", async 
   const policy = response.headers()["content-security-policy"].split(";").map(part=>part.trim());
   expect(policy).toEqual(expect.arrayContaining(["frame-ancestors 'none'", "object-src 'none'", "form-action 'self'", "base-uri 'self'"]));
 });
+test("accepts a matching loopback browser origin when Next normalizes the request URL", async () => {
+  const request = new Request("http://localhost:3113/api/brief",{
+    method:"POST", headers:{host:"127.0.0.1:3113",origin:"http://127.0.0.1:3113","content-type":"application/json"},
+    body:JSON.stringify({persona:"family",risk:"high",window:false,lang:"hi"}),
+  });
+  expect((await handleApi(request,{})).status).toBe(503);
+});

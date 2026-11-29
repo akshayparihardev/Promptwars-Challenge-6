@@ -45,8 +45,9 @@ export async function explain(c: z.infer<typeof briefSchema>, env: Secrets, load
   if (!key) return null;
   const evidence = c.evidence;
   const context = {
-    household:c.persona, language:c.lang, risk:c.risk, evidence,
-    trend:evidence?.usual == null || evidence.proposed == null ? "unknown" :
+    household:c.persona, language:c.lang, risk:c.risk,
+    evidence:evidence && {source:evidence.source,sensitive:evidence.sensitive,activity:evidence.activity},
+    trend:evidence?.activity!=="shift" || evidence.usual==null || evidence.proposed==null ? "unknown" :
       evidence.proposed < evidence.usual ? "lower" : evidence.proposed > evidence.usual ? "higher" : "unchanged",
     approvedActions:allowedFacts(c).slice(0,2).map(id=>facts[id][c.lang])
   };
@@ -54,7 +55,7 @@ export async function explain(c: z.infer<typeof briefSchema>, env: Secrets, load
     c.lang==="hi" ? "केवल देवनागरी हिन्दी में आसान भाषा में जवाब दें।" : "Answer in plain English.",
     "Write one or two short sentences. State the given plan and its reason using only the data below.",
     "The risk field is the current outdoor pollution risk. A lower outdoor exposure estimate does not mean the current risk is lower.",
-    "Preserve the essential trip. For indoor, explain the value of spending less time outdoors. For shift, explain the forecast comparison. For review, say why the plan remains open.",
+    "Preserve the essential trip. For indoor, describe less time outdoors and less outdoor exposure only. Forecast source alone gives no information about whether pollution gets lower later. Avoid claims about indoor conditions or changes in risk. For shift, explain the forecast comparison. For review, say why the plan remains open.",
     "Use 'fine particles' or 'कण प्रदूषण'. Avoid digits, times, measurements, health outcomes, and words like safe, safer, or सुरक्षित.",
     "Describe modelled data as a forecast. Acknowledge missing data when applicable. Return the requested JSON."
   ].join(" ");
@@ -82,6 +83,12 @@ function limited(client: string, bucket: string, max: number, now = Date.now()) 
   state.count++;
   save(requests,key,state,512);
   return state.count>max;
+}
+function matchesRequestOrigin(origin: string, url: URL, host: string | null) {
+  if (origin === url.origin) return true;
+  // Next can normalize the local Request URL to localhost even when the browser used loopback IP.
+  if (url.hostname !== "localhost" || host !== "127.0.0.1:" + url.port) return false;
+  return origin === url.protocol + "//" + host;
 }
 export async function handleApi(req: Request, env: Secrets = {}): Promise<Response> {
   const url=new URL(req.url), path=url.pathname;
@@ -113,7 +120,7 @@ export async function handleApi(req: Request, env: Secrets = {}): Promise<Respon
   }
   if ((path==="/api/brief" || path==="/api/adapt") && req.method==="POST") {
     const origin=req.headers.get("origin");
-    if(origin && origin!==url.origin) return json({error:"Origin mismatch."},403);
+    if(origin && !matchesRequestOrigin(origin,url,req.headers.get("host"))) return json({error:"Origin mismatch."},403);
     if(!req.headers.get("content-type")?.includes("application/json")) return json({error:"JSON required."},415);
     if(Number(req.headers.get("content-length") || "0")>1024) return json({error:"Body too large."},413);
     const reader=req.body?.getReader();
