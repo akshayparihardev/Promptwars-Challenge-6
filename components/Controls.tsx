@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { MapPin, Navigation, Search, X, Check, UsersRound, BriefcaseBusiness, Bike, Heart, SlidersHorizontal } from "lucide-react";
-import { distanceKm, modeNames, modes, personaNames, personas, places, preset, type Place, type Profile, type Persona } from "../lib/model";
+import { placeSchema, modeNames, modes, personaNames, personas, places, preset, type Place, type Profile, type Persona } from "../lib/model";
 export const personaIcons = {family:UsersRound,commuter:BriefcaseBusiness,seniors:Heart,student:Bike};
 export function Sheet({title,close,children}:{title:string;close:()=>void;children:React.ReactNode}){
   const ref=useRef<HTMLDialogElement>(null);
@@ -37,12 +37,11 @@ export function LocationPicker({select,close}:{select:(p:Place)=>void;close:()=>
   },[query]);
   const gps=()=>{
     if(!navigator.geolocation){setMessage("Location is unavailable. Search for your city.");return;}
-    setMessage("Finding a nearby supported city…");
+    setMessage("Finding your location…");
     navigator.geolocation.getCurrentPosition(pos=>{
-      const p={lat:pos.coords.latitude,lon:pos.coords.longitude};
-      const nearest=Object.values(places).map(city=>({city,km:distanceKm(p,city)})).sort((a,b)=>a.km-b.km)[0];
-      if(nearest.km<=35){select(nearest.city);return;}
-      setMessage("Choose your Indian city by name so we can confirm the correct area.");
+      const result = placeSchema.safeParse({name:"Current location", state:"", lat:pos.coords.latitude, lon:pos.coords.longitude});
+      if (result.success) select(result.data);
+      else setMessage("Choose an Indian city in search.");
     },()=>setMessage("Location access is unavailable. You can search for your city."),{timeout:8000,maximumAge:300000});
   };
   return <Sheet title="Choose your city" close={close}><label className="searchbox"><Search size={18}/><input autoFocus value={query} placeholder="Search cities across India" aria-label="Search Indian cities" maxLength={80} onChange={e=>{setQuery(e.target.value);setFound([]);setMessage("");setBusy(false);}}/></label>

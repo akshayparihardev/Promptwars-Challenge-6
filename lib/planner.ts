@@ -27,10 +27,10 @@ const tasks = {
   seniors: { fixed: "essential outing", activity: "a long walk", indoor: "a gentle indoor activity" },
   student: { fixed: "class commute", activity: "a training ride", indoor: "an indoor study or activity break" }
 };
-export function dailyPlan(s: Snapshot, p: Profile, now: number) {
+export function dailyPlan(s: Snapshot, p: Profile, now: number, earliestOutdoorHour = 0) {
   const risk = riskFor(s, p);
   const task = tasks[p.persona];
-  const candidate = s.stale || !s.source ? null : lowerWindow(s.hours, now, localDay(now));
+  const candidate = s.stale || !s.source ? null : lowerWindow(s.hours.filter(row => localHour(row.at) >= earliestOutdoorHour), now, localDay(now));
   const window = risk === "high" || risk === "unknown" || (candidate && (candidate.mean > 120 || p.outdoorMin * 60000 > candidate.end - candidate.start)) ? null : candidate;
   const fixedTime = String(p.fixedHour % 12 || 12) + (p.fixedHour < 12 ? " am" : " pm");
   const title = risk === "unknown" ? "Check the air before heading out." :

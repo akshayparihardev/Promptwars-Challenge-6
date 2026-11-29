@@ -14,3 +14,17 @@
   nav { gap: 2px; }
 }
 .sheet { max-height: 87dvh; overflow-y: auto; overscroll-behavior: contain; }
+.routine-note { display:grid; gap:.35rem; margin-bottom:.75rem; }
+.routine-note textarea { width:100%; font:inherit; padding:.65rem; resize:vertical; }
+.sheet fieldset.form-grid { min-width:0; margin:0 0 1rem; padding:.75rem; }
+.air-bento { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:16px; margin:16px 0; align-items:stretch; }
+.air-bento .forecast { margin:0; min-width:0; }
+.weather-tiles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.weather-tiles > div { background:#eff2e7; border-radius:12px; padding:10px; overflow-wrap:anywhere; }
+.weather-tiles small,.weather-tiles strong { display:block; }
+.journey { margin:16px 0; }
+.journey-controls { display:flex; gap:8px; flex-wrap:wrap; }
+.journey-controls label { min-width:0; }
+.journey-controls input { width:100%; max-width:11rem; }
+.road-map { height:clamp(240px,45vw,420px); border-radius:12px; margin:12px 0; isolation:isolate; }
+@media(max-width:900px) { .air-bento { grid-template-columns:minmax(0,1fr); } }

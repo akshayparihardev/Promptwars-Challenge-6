@@ -64,3 +64,54 @@ test("unchanged decisions reuse a generated explanation across air refreshes", a
   }
   expect(briefs).toBe(1);
 });
+test("Gemini routine changes require review and update the visible schedule", async ({page}) => {
+  await page.setViewportSize({width:320,height:680});
+  await page.route("**/api/air?**", route=>route.fulfill({json:fixture}));
+  await page.route("**/api/brief", route=>route.fulfill({status:503}));
+  await page.route("**/api/adapt", route=>route.fulfill({json:{constraints:{
+    fixedHour:16, earliestOutdoorHour:17, outdoorMinutes:30, sensitive:null,
+  }}}));
+  await page.goto("/");
+  await page.getByRole("button",{name:"Adapt my day"}).click();
+  const dialog=page.getByRole("dialog",{name:"Adapt my day"});
+  await dialog.getByRole("textbox").fill("Pickup 4 PM fixed hai. Walk 5 PM ke baad, 30 minutes.");
+  await dialog.getByRole("button",{name:"Extract with Gemini"}).click();
+  await expect(dialog.getByLabel("Essential trip (IST)")).toHaveValue("16");
+  await expect(page.getByText("Outdoor availability starts at 17:00 IST.")).toHaveCount(0);
+  await dialog.getByRole("button",{name:"Apply to today’s plan"}).click();
+  await expect(page.getByText("Outdoor availability starts at 17:00 IST.")).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("GPS outside the presets fetches air for the actual coordinates", async ({page,context}) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({latitude:26.1445,longitude:91.7362});
+  await page.route("https://api.bigdatacloud.net/**", route=>route.fulfill({json:{locality:"Guwahati",countryCode:"IN"}}));
+  await page.route("**/api/air?**", route=>route.fulfill({json:fixture}));
+  await page.route("**/api/brief", route=>route.fulfill({status:503}));
+  const requested=page.waitForRequest(req=>req.url().includes("/api/air?lat=26.145&lon=91.736"));
+  await page.goto("/");
+  await requested;
+  await expect(page.getByRole("button",{name:"Guwahati",exact:true})).toBeVisible();
+});
+test("road comparison shows real provider shapes and keyboard-selectable cost details", async ({page}) => {
+  await page.setViewportSize({width:360,height:800});
+  await page.route("**/api/air?**", route=>route.fulfill({json:fixture}));
+  await page.route("**/api/brief", route=>route.fulfill({status:503}));
+  await page.route("https://tile.openstreetmap.org/**", route=>route.abort());
+  await page.route("**/api/routes?**", route=>route.fulfill({json:{routes:[
+    {distance:8000,duration:1600,geometry:{type:"LineString",coordinates:[[77.209,28.614],[77.24,28.62]]}},
+    {distance:12000,duration:1200,geometry:{type:"LineString",coordinates:[[77.209,28.614],[77.22,28.65],[77.24,28.62]]}},
+  ]}}));
+  await page.goto("/");
+  await page.getByRole("button",{name:/To · Choose a city/}).click();
+  await page.getByRole("dialog").getByRole("button",{name:/Mumbai/}).click();
+  await page.getByRole("button",{name:"Find road routes"}).click();
+  await expect(page.getByRole("button",{name:/Route 1.*Recommended/})).toBeVisible();
+  await page.getByLabel("Fuel price").fill("100");
+  await page.getByLabel("Vehicle mileage").fill("20");
+  await page.getByRole("button",{name:/Route 2/}).press("Enter");
+  await expect(page.getByText(/₹60.00 fuel\/person/)).toBeVisible();
+  await expect(page.locator(".road-map .vaayu-route")).toHaveCount(2);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
