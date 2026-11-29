@@ -1,0 +1,128 @@
+import { acceptsExplanation } from "../lib/claims";
+import { z } from "zod";
+import { cityKey, emptySnapshot, HOUR, places, type Place, type Snapshot } from "../lib/model";
+import { allowedFacts, facts, renderBrief, type BriefContext } from "../lib/brief";
+
+import { findCities, loadAir } from "./providers";
+import { generateRanked, rankedModels } from "./gemini";
+
+export type Secrets = { OPENAQ_API_KEY?: string; GEMINI_API_KEY?: string };
+const cache = new Map<string, { saved: number; data: Snapshot }>();
+const pending = new Map<string, Promise<Snapshot>>();
+const pendingBriefs = new Map<string, Promise<BriefResult>>();
+const explanations = new Map<string, { at:number; value: BriefResult }>();
+const requests = new Map<string, { start: number; count: number }>();
+function save<K,V>(map: Map<K,V>, key: K, value: V, limit = 128) {
+  if (map.size >= limit && !map.has(key)) map.delete(map.keys().next().value!);
+  map.set(key, value);
+}
+const json = (value: unknown, status = 200, cacheControl = "no-store") => Response.json(value, { status, headers: { "Cache-Control":cacheControl, "X-Content-Type-Options":"nosniff" } });
+export async function snapshotFor(place: Place, env: Secrets, now = Date.now()): Promise<Snapshot> {
+  const id = cityKey(place);
+  const prior = cache.get(id);
+  if (prior && now - prior.saved < (prior.data.weather ? 60000 : 15000)) return prior.data;
+  const running = pending.get(id);
+  if (running) return running;
+  const fresh = loadAir(place, env.OPENAQ_API_KEY, now).then(data => {
+    if (data.source) save(cache,id,{saved:now,data});
+    if (data.source) return data;
+    if (prior && now - prior.data.source!.at <= 24 * HOUR) return { ...prior.data, stale: true, hours: [], weather: data.weather, modelTime:null };
+    return data;
+  }).finally(() => pending.delete(id));
+  pending.set(id,fresh);
+  return fresh;
+}
+
+const briefSchema = z.object({
+  persona: z.enum(["family","commuter","seniors","student"]), risk: z.enum(["unknown","lower","caution","high"]),
+  window: z.boolean(), lang: z.enum(["en","hi"]), evidence: z.object({ source:z.enum(["observed","modelled","unavailable"]), sensitive:z.boolean(), usual:z.number().min(0).max(100000).nullable(), proposed:z.number().min(0).max(100000).nullable(), activity:z.enum(["indoor","shift","review"]) }).strict().optional()
+}).strict();
+type BriefResult = { text:string; engine:"Gemini"|"Planner"; model?: string; language: "en"|"hi" };
+export function localBrief(c: BriefContext): BriefResult {
+  
+  
+  return { text: renderBrief(c,allowedFacts(c).slice(0,2),0), engine: "Planner", language: c.lang };
+}
+export async function explain(c: z.infer<typeof briefSchema>, env: Secrets, loader: typeof fetch = fetch): Promise<BriefResult> {
+  const key = env.GEMINI_API_KEY;
+  if (!key) return localBrief(c);
+  const evidence = c.evidence;
+  const context = {
+    household:c.persona, language:c.lang, risk:c.risk, evidence,
+    trend:evidence?.usual == null || evidence.proposed == null ? "unknown" :
+      evidence.proposed < evidence.usual ? "lower" : evidence.proposed > evidence.usual ? "higher" : "unchanged",
+    approvedActions:allowedFacts(c).map(id=>facts[id][c.lang])
+  };
+  const prompt = "Write two natural sentences for the Why this plan card. Explain the trade-off for this household from the evidence. Preserve the essential trip. Explain the given indoor, shift or review decision. Review means no change is recommended yet. Describe exposure direction only when known. If the source is modelled, call it a forecast. With unavailable data, acknowledge uncertainty. Do not add advice, quantities, clock times, guarantees, medical claims, links, or headings. Describe reduced outdoor exposure only. Indoor air quality and health outcomes are unknown. Output only the explanation in the requested language. " + JSON.stringify(context);
+  const spec = {type:"OBJECT",properties:{explanation:{type:"STRING"}},required:["explanation"]};
+  const result = await generateRanked(key, {
+    contents:[{parts:[{text:prompt}]}],
+    generationConfig:{responseMimeType:"application/json",responseSchema:spec,maxOutputTokens:1024,thinkingConfig:{thinkingLevel:"LOW"}}
+  }, value => {
+    const parsed = z.object({explanation:z.string().trim().min(35).max(450)}).strict().safeParse(value);
+    if (!parsed.success) return null;
+    const text = parsed.data.explanation;
+    return acceptsExplanation(text, c.lang) ? text : null;
+  }, loader);
+  if (result) {
+    const {selection,model} = result;
+    return {text:selection,engine:"Gemini",model,language:c.lang};
+  }
+  return localBrief(c);
+}
+function limited(client: string, bucket: string, max: number, now = Date.now()) {
+  const key=bucket+":"+client;
+  const prev=requests.get(key);
+  const state=prev && now-prev.start<60000 ? prev : {start:now,count:0};
+  state.count++;
+  save(requests,key,state,512);
+  return state.count>max;
+}
+export async function handleApi(req: Request, env: Secrets = {}): Promise<Response> {
+  const url=new URL(req.url), path=url.pathname;
+  const client=(req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip") || "shared").slice(0,80);
+  if (path==="/api/air" && req.method==="GET") {
+    const a=url.searchParams.get("lat"), b=url.searchParams.get("lon");
+    const lat=Number(a), lon=Number(b);
+    if (!a?.trim() || !b?.trim() || !Number.isFinite(lat) || !Number.isFinite(lon) || lat<6 || lat>38 || lon<67 || lon>98.5) return json({error:"Choose an Indian city."},400);
+    if (limited(client,"air",60)) return json({error:"Please retry in a minute."},429);
+    const data=await snapshotFor({...places.family,lat,lon},env);
+    return json(data);
+  }
+  if(path==="/api/cities" && req.method==="GET"){
+    const q=url.searchParams.get("q")?.trim() ?? "";
+    if(q.length<2 || q.length>80) return json({error:"Enter 2 to 80 characters."},400);
+    if(limited(client,"geo",90)) return json({error:"Please retry in a minute."},429);
+    return json({cities:await findCities(q)},200,"public, max-age=600");
+  }
+  if(path==="/api/brief" && req.method==="POST"){
+    const origin=req.headers.get("origin");
+    if(origin && origin!==url.origin) return json({error:"Origin mismatch."},403);
+    if(!req.headers.get("content-type")?.includes("application/json")) return json({error:"JSON required."},415);
+    if(Number(req.headers.get("content-length") || "0")>1024) return json({error:"Body too large."},413);
+    const reader=req.body?.getReader();
+    if(!reader) return json({error:"Missing brief."},400);
+    const decoder=new TextDecoder(); let raw="",size=0;
+    for (;;) {const next=await reader.read(); if(next.done) break; size+=next.value.byteLength; if(size>1024){await reader.cancel();return json({error:"Body too large."},413);} raw+=decoder.decode(next.value,{stream:true});}
+    raw+=decoder.decode();
+    let body: unknown;
+    try {body=JSON.parse(raw);}catch{return json({error:"Invalid JSON."},400);}
+    const parsed=briefSchema.safeParse(body);
+    if(!parsed.success) return json({error:"Invalid brief context."},400);
+    const c=parsed.data;
+    if(c.risk==="high" || c.risk==="unknown") c.window=false;
+    const id=JSON.stringify(c), hit=explanations.get(id);
+    if(hit && Date.now()-hit.at<(hit.value.model===rankedModels[0] ? 30*60000 : 60000)) return json(hit.value);
+    const inFlight = pendingBriefs.get(id);
+    if (inFlight) return json(await inFlight);
+    if(limited(client,"brief",12)) return json(localBrief(c));
+    const generation = explain(c,env).finally(() => pendingBriefs.delete(id));
+    pendingBriefs.set(id,generation);
+    const result=await generation;
+    if (result.engine === "Gemini") save(explanations,id,{at:Date.now(),value:result});
+    return json(result);
+  }
+  return json({error:"Unknown endpoint or method."},404);
+}
+export { emptySnapshot };
+

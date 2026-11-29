@@ -1,0 +1,82 @@
+"use client";
+import {useEffect,useState} from "react";
+import {Wind,MapPin,UsersRound,Leaf} from "lucide-react";
+import {places,preset,personaNames,modeNames,clockTime,zone,localDay,HOUR,type Profile,type Mode} from "../lib/model";
+import {dailyPlan} from "../lib/planner";
+import {roomFiltration,commuteCarbon,communityImpact} from "../lib/impact";
+import {GUIDANCE_SOURCES,TRANSPORT_FACTORS} from "../lib/evidence";
+import {nextDeparture,compareOutdoorTime,schoolImpact,schoolSession} from "../lib/decisions";
+import {briefContext} from "../lib/brief";
+import {useAir} from "./useAir";
+import Forecast from "./Forecast";
+import {LocationPicker,ProfilePicker,Slider} from "./Controls";
+export default function Planner(){
+ const [place,setPlace]=useState(places.family),[profile,setProfile]=useState<Profile>(preset("family")),[tab,setTab]=useState("Daily brief"),[dialog,setDialog]=useState(""),[now,setNow]=useState(0);
+ const [area,setArea]=useState(20),[height,setHeight]=useState(3),[cadr,setCadr]=useState(0),[homes,setHomes]=useState(20),[days,setDays]=useState(20),[wait,setWait]=useState(15),[seats,setSeats]=useState(2),[alternativeKm,setAlternativeKm]=useState<number|null>(null),[mode,setMode]=useState<Mode>("bus");
+ const [group,setGroup]=useState<"rwa"|"school">("rwa"),[students,setStudents]=useState(30),[schoolMinutes,setSchoolMinutes]=useState(20),[schoolDays,setSchoolDays]=useState(20),[schoolHour,setSchoolHour]=useState(10),[schoolActivity,setSchoolActivity]=useState("Outdoor PE"),[activityHour,setActivityHour]=useState(17),[usualMinutes,setUsualMinutes]=useState(20),[alternativeHour,setAlternativeHour]=useState<number|null>(null);
+ const [lang,setLang]=useState<"en"|"hi">("en"),[brief,setBrief]=useState({text:"",engine:"",key:""});
+ useEffect(()=>{const a=setTimeout(()=>setNow(Date.now()),0);const b=setInterval(()=>{setNow(Date.now());},60000);return()=>{clearTimeout(a);clearInterval(b);};},[]);
+ const {data,busy}=useAir(place,!!now),plan=dailyPlan(data,profile,now);
+ const baselineOutdoorMinutes = profile.mode==="wfh" ? 0 : usualMinutes;
+ const room=roomFiltration(area,height,cadr)!,delhi=place.state==="Delhi" || place.name==="New Delhi",base=commuteCarbon(profile.mode,profile.km,seats,delhi),alt=commuteCarbon(mode,alternativeKm ?? profile.km,seats,delhi),minutes=mode==="wfh"?0:wait,community=communityImpact(base===null||alt===null?null:base-alt,baselineOutdoorMinutes-minutes,homes,days);
+ const usualAt = nextDeparture(now,profile.fixedHour);
+ const proposedAt = nextDeparture(now,alternativeHour ?? profile.fixedHour);
+ const {usual,proposed,percent} = compareOutdoorTime(data,usualAt,baselineOutdoorMinutes,proposedAt,minutes);
+ const activityAt = plan.window ? Date.parse(localDay(plan.window.start)+"T00:00:00+05:30") + activityHour*HOUR : nextDeparture(now,activityHour);
+ const activityMinutes = plan.risk === "high" ? 0 : profile.outdoorMin;
+ const activityComparison = compareOutdoorTime(data,activityAt,profile.outdoorMin,plan.window?.start ?? activityAt,activityMinutes);
+ const {start:schoolAt, mean:schoolMean, reason:schoolReason} = schoolSession(data, now, schoolHour, schoolMinutes);
+ const moveSchoolInside = schoolReason === "forecast" || schoolReason === "current";
+ const context = JSON.stringify({
+   ...briefContext(profile,data,now,lang),
+   evidence:{
+     source:data.stale?"unavailable":data.source?.kind ?? "unavailable",
+     sensitive:profile.sensitive,
+     usual:activityComparison.usual === null ? null : Math.round(activityComparison.usual),
+     proposed:activityComparison.proposed === null ? null : Math.round(activityComparison.proposed),
+     activity:plan.risk==="high"?"indoor":plan.window?"shift":"review"
+   }
+ });
+ const checkedAt = data.fetchedAt;
+ const hasExplanation = brief.key === context && brief.engine.startsWith("Gemini");
+ useEffect(() => {
+   if (busy || tab !== "Daily brief" || hasExplanation) return;
+   const abort = new AbortController();
+   async function loadBrief() {
+     try {
+       const response = await fetch("/api/brief", {method:"POST", headers:{"Content-Type":"application/json"}, body:context, signal:abort.signal});
+       if (!response.ok) throw new Error("Brief unavailable");
+       const result = await response.json();
+       if (typeof result.text !== "string" || !result.text.trim() || !["Gemini","Planner"].includes(result.engine)) throw new Error("Invalid brief");
+       if (!abort.signal.aborted) setBrief({text:result.text, engine:result.engine === "Gemini" ? "Gemini · "+result.model : "Planner", key:context});
+     } catch {
+       if (!abort.signal.aborted) setBrief({text:"", engine:"Unavailable", key:context});
+     }
+   }
+   void loadBrief();
+   return () => abort.abort();
+ }, [context,busy,checkedAt,tab,hasExplanation]);
+ const factorSet = delhi ? TRANSPORT_FACTORS.delhi : TRANSPORT_FACTORS.india;
+ const formatTime = (at:number) => new Date(at).toLocaleDateString("en-IN",{day:"numeric",month:"short",timeZone:zone})+" · "+clockTime(at)+" IST";
+ return <><a className="skip" href="#main">Skip to planner</a><header><div className="brand"><Wind/>Vaayu</div><nav aria-label="Sections">{["Daily brief","Indoor lab","Swaps & impact"].map(t=><button key={t} aria-current={t===tab?"page":undefined} onClick={()=>setTab(t)}>{t}</button>)}</nav><button className="pill" onClick={()=>setDialog("city")}><MapPin size={16}/>{place.name}</button></header><main id="main"><div className="title-row"><div><div className="eyebrow">{now?new Intl.DateTimeFormat("en-IN",{weekday:"long",day:"numeric",month:"long",timeZone:zone}).format(now):"Daily planner"} · India</div><h1>{tab==="Daily brief"?"Your air brief.":tab+"."}</h1></div><button className="pill" onClick={()=>setDialog("profile")}><UsersRound size={17}/>{personaNames[profile.persona]}</button></div>
+ {tab==="Daily brief"?<><div className="hero-grid"><article className={delhi?"hero":"hero regional"}><div className="eyebrow"><Leaf size={15}/> Today’s call</div><h2>{busy?"Reading your local air…":plan.title}</h2><p>{busy?"Looking up conditions for "+place.name+".":plan.summary}</p><a className="button primary" href="#routine">View daily routine</a></article><article className="aq"><div className="eyebrow">{data.index?.partial?"Pollutant sub-index":"India AQI estimate"}</div><strong className="score">{data.index?.value??"—"}</strong> <b>{data.index?.band??(busy?"Updating":"Unavailable")}</b><p>PM2.5 <b>{data.pm25?.toFixed(1)??"—"}</b>　PM10 <b>{data.pm10?.toFixed(1)??"—"}</b> µg/m³</p><small>{data.source?(data.stale?"Stale · ":"")+data.source.kind+" · "+data.source.name+" · "+new Date(data.source.at).toLocaleDateString("en-IN",{timeZone:zone})+" "+clockTime(data.source.at)+" IST"+(data.source.distance!==null?" · "+data.source.distance.toFixed(1)+" km":""):busy?"Loading local data…":"Air readings temporarily unavailable"}</small></article></div>
+<section id="routine"><h2>Your daily routine</h2><article className="panel"><h3>Fixed trip and flexible activity</h3><label>Usual flexible activity time (IST)<select value={activityHour} onChange={e=>setActivityHour(Number(e.target.value))}>{Array.from({length:24},(_,hour)=><option key={hour} value={hour}>{String(hour).padStart(2,"0")}:00</option>)}</select></label><p>Next {plan.task.fixed} · {now ? formatTime(usualAt) : "Loading schedule"}. {plan.risk==="high"?"Move flexible activity indoors.":plan.window ? "Compare your usual activity with "+formatTime(plan.window.start)+".":"Wait for a usable forecast before moving the activity."}</p>{now>0 && (plan.risk==="high" || plan.window) && <p>{activityComparison.usual===null || activityComparison.proposed===null ? "Forecast exposure estimate unavailable for these times." : activityComparison.usual.toFixed(1)+" → "+activityComparison.proposed.toFixed(1)+" µg·h/m³ outdoor PM2.5 exposure."} Calculation uses forecast PM2.5 × outdoor time. Indoor exposure depends on the room.</p>}</article><div className="related-actions">
+  <button className="button light" onClick={()=>setTab("Indoor lab")}>Check room filtration</button>
+  <button className="button light" onClick={()=>setTab("Swaps & impact")}>Compare a lower-emission trip</button>
+</div></section><section className="panel"><div className="section-top"><h2>Why this plan?</h2><select aria-label="Briefing language" value={lang} onChange={e=>setLang(e.target.value as typeof lang)}><option value="en">English</option><option value="hi">हिन्दी</option></select></div><p role="status" lang={brief.key===context && brief.text ? lang : "en"}>{brief.key===context ? brief.text || "The explanation is unavailable. The daily recommendation is shown above." : busy ? "Waiting for local air data." : "Preparing an explanation from the current plan."}</p><small>{brief.key===context && brief.text ? brief.engine==="Planner" ? "Rule-based planner" : brief.engine : null}</small></section> <details className="weather-details"><summary>Local weather context</summary><div className="weather">{[["Temperature",data.weather?.temperature,"°C"],["Humidity",data.weather?.humidity,"%"],["Wind",data.weather?.wind," km/h"],["Rain",data.weather?.rain," mm"]].map(([name,v,u])=><span key={name}><small>{name}</small><b>{v??"—"}{u}</b></span>)}</div></details><Forecast s={data} now={now} slot={plan.window} loading={busy}/></>:
+ tab==="Indoor lab"?<div className="cards two"><section className="panel"><div className="eyebrow">Room settings</div><h2>Size your filtration</h2><Slider label="Room area" value={area} set={setArea} min={5} max={100} unit=" m²"/><Slider label="Ceiling height" value={height} set={setHeight} min={2} max={5} step={0.1} unit=" m"/><Slider label="Smoke CADR" value={cadr} set={setCadr} min={0} max={800} unit=" m³/h"/></section><section className="panel"><div className="eyebrow">Equivalent clean-air changes</div><h2>{cadr>0 ? room.changes.toFixed(1)+" per hour" : "Enter smoke CADR to compare"}</h2><p>{room.volume.toFixed(1)} m³ room volume. The AHAM sizing reference corresponds to {Math.ceil(room.required)} m³/h CADR.</p>{cadr>0 && <p className="decision-result">{cadr>=room.required ? "This purifier meets the sizing reference for this room." : "This room needs about "+Math.ceil(room.required-cadr)+" m³/h more smoke CADR to meet the reference."}</p>}<p>{profile.purifier ? plan.indoor.title : "Start with a cleaner room. Avoid indoor smoke, and use an outdoor-vented kitchen exhaust if available"}. Wet-mop dusty surfaces and avoid burning incense indoors.</p><p>{plan.risk==="high"?"Limit opening outdoor-facing windows during heavy smog. Keep combustion appliances properly vented.":"Time ventilation around outdoor conditions and indoor smoke sources."}</p><a href={GUIDANCE_SOURCES.purifierSizing}>AHAM sizing method</a></section></div>:
+ <div className="cards two"><section className="panel"><div className="eyebrow">Commute comparison</div><h2>Change your journey</h2><p>Usual trip · {modeNames[profile.mode]} · {profile.km} km each way</p><label>Alternative<select value={mode} onChange={e=>setMode(e.target.value as Mode)}>{(["bus","carpool","walk","cycle",...(profile.metro?["metro"]:[]),...(profile.wfh?["wfh"]:[])] as Mode[]).map(k=><option value={k} key={k}>{modeNames[k]}</option>)}</select></label>{mode!=="wfh" && <label>Alternative one-way distance (km)<input type="number" min="0" max="200" step="0.1" value={alternativeKm ?? ""} placeholder={String(profile.km)} onChange={e=>setAlternativeKm(e.target.value===""?null:Math.min(200,Math.max(0,Number(e.target.value))))}/></label>}{profile.mode!=="wfh" && <Slider label="Usual outdoor travel time" value={usualMinutes} set={setUsualMinutes} min={0} max={180} unit=" min"/>}<label>Alternative departure (IST)<select value={alternativeHour ?? ""} onChange={e=>setAlternativeHour(e.target.value===""?null:Number(e.target.value))}><option value="">Same as usual</option>{Array.from({length:24},(_,hour)=><option key={hour} value={hour}>{String(hour).padStart(2,"0")}:00</option>)}</select></label>{(mode==="carpool" || profile.mode==="carpool") && <Slider label="Carpool occupants" value={seats} set={setSeats} min={2} max={6}/> }{mode!=="wfh" && <Slider label="Alternative outdoor time" value={wait} set={setWait} min={0} max={180} unit=" min"/>}<p className="decision-result">Travel CO₂ per round trip · {base?.toFixed(2) ?? "Unavailable"} → {alt?.toFixed(2) ?? "Unavailable"} kg</p><p>Estimated outdoor exposure change · {percent===null?"Unavailable":Math.abs(percent).toFixed(0)+"% "+(percent>=0?"lower":"higher")}.</p>{now>0 && <p>Usual {formatTime(usualAt)} · Alternative {formatTime(proposedAt)}</p>}<details><summary>How this was calculated</summary><p>Outdoor PM2.5 × time across each forecast hour. Usual {usual?.toFixed(1) ?? "—"} · alternative {proposed?.toFixed(1) ?? "—"} µg·h/m³. Carbon uses the round-trip distance for each option × its applicable factor, with carpool occupancy applied once.</p><p><a href={factorSet.car.source}>Transport factors · {factorSet.car.year}</a></p></details></section><section className="panel"><div className="eyebrow">Community impact</div><label>Community<select value={group} onChange={e=>setGroup(e.target.value as typeof group)}><option value="rwa">Housing society / RWA</option><option value="school">School</option></select></label>{group==="school"?<><h2>Plan an outdoor school session</h2>
+<label>Activity<select value={schoolActivity} onChange={e=>setSchoolActivity(e.target.value)}>
+ <option>Outdoor PE</option><option>Morning assembly</option><option>Sports practice</option>
+</select></label>
+<label>Scheduled time (IST)<select value={schoolHour} onChange={e=>setSchoolHour(Number(e.target.value))}>
+ {Array.from({length:24},(_,hour)=><option value={hour} key={hour}>{String(hour).padStart(2,"0")}:00</option>)}
+</select></label>
+<p className="decision-result" aria-live="polite">{moveSchoolInside ? "Move "+schoolActivity+" indoors. "+(schoolReason==="forecast" ? "The session average exceeds the planning threshold of 120 µg/m³." : "Current local conditions trigger the elevated-risk rule for children today.") :
+ schoolMean === null ? "Enter the activity duration and check forecast coverage before changing the session." :
+ "Check school guidance before the session. This forecast has not triggered an indoor move."}</p>
+{now>0 && <p>Scheduled · {formatTime(schoolAt)}. {schoolMean!==null && "Forecast PM2.5 averages "+schoolMean.toFixed(1)+" µg/m³ during the session."}</p>}
+<p>Ask pickup drivers to switch engines off while parked.</p><Slider label="Participating students" value={students} set={setStudents} min={0} max={2000}/><Slider label="Scheduled outdoor minutes per student" value={schoolMinutes} set={setSchoolMinutes} min={0} max={180} unit=" min"/><Slider label="Days per month" value={schoolDays} set={setSchoolDays} min={1} max={31}/>{moveSchoolInside && <p>{schoolImpact(students,schoolMinutes,schoolDays).toLocaleString()} outdoor person-minutes could move indoors over {schoolDays} comparable days. Recheck the forecast each day.</p>}</>:<><h2>{community.kg===null?"Factor unavailable":Math.abs(community.kg).toFixed(1)+" kg CO₂"}</h2><p>{community.kg!==null && (community.kg>=0?"Estimated monthly travel emissions avoided.":"Additional monthly travel emissions.")} One returning commuter per household.</p><Slider label="Participating households" value={homes} set={setHomes} min={0} max={100}/><Slider label="Switch days per month" value={days} set={setDays} min={1} max={31}/><p>{Math.abs(community.minutes).toLocaleString()} {community.minutes>=0?"fewer":"additional"} outdoor person-minutes/month.</p><small>Travel operations only. WFH excludes home energy. Dedicated metro factor available for Delhi.</small><p>Monthly estimate = daily travel difference × participating households × switch days.</p></>}</section></div>}
+ <footer><span>Vaayu · Air quality planner</span><span><a href="https://open-meteo.com/">Open-Meteo</a> · <a href="https://atmosphere.copernicus.eu/">CAMS</a> · <a href="https://openaq.org/">OpenAQ</a> · <a href={GUIDANCE_SOURCES.ncdcAdvisory}>Health guidance</a></span></footer></main>
+ {dialog==="city"&&<LocationPicker close={()=>setDialog("")} select={p=>{setPlace(p);setDialog("");}}/>}{dialog==="profile"&&<ProfilePicker profile={profile} close={()=>setDialog("")} onPreset={p=>{setPlace(places[p]);setProfile(preset(p));setCadr(0);setAlternativeKm(null);setMode("bus");setDialog("");}} onApply={p=>{setProfile(p);if(p.purifier!==profile.purifier)setCadr(0);setAlternativeKm(null);setMode("bus");setDialog("");}}/>}</>;
+}
