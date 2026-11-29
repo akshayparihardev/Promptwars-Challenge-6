@@ -3,7 +3,7 @@ import { routineConstraints } from "../lib/routine";
 import { acceptsExplanation } from "../lib/claims";
 import { z } from "zod";
 import { cityKey, emptySnapshot, HOUR, placeSchema, places, type Place, type Snapshot } from "../lib/model";
-import { allowedFacts, facts, renderBrief, type BriefContext } from "../lib/brief";
+import { allowedFacts, facts } from "../lib/brief";
 
 import { findCities, loadAir } from "./providers";
 import { generateRanked, rankedModels } from "./gemini";
@@ -11,7 +11,7 @@ import { generateRanked, rankedModels } from "./gemini";
 export type Secrets = { OPENAQ_API_KEY?: string; GEMINI_API_KEY?: string };
 const cache = new Map<string, { saved: number; data: Snapshot }>();
 const pending = new Map<string, Promise<Snapshot>>();
-const pendingBriefs = new Map<string, Promise<BriefResult>>();
+const pendingBriefs = new Map<string, Promise<BriefResult | null>>();
 const explanations = new Map<string, { at:number; value: BriefResult }>();
 const requests = new Map<string, { start: number; count: number }>();
 function save<K,V>(map: Map<K,V>, key: K, value: V, limit = 128) {
@@ -39,15 +39,10 @@ const briefSchema = z.object({
   persona: z.enum(["family","commuter","seniors","student"]), risk: z.enum(["unknown","lower","caution","high"]),
   window: z.boolean(), lang: z.enum(["en","hi"]), evidence: z.object({ source:z.enum(["observed","modelled","unavailable"]), sensitive:z.boolean(), usual:z.number().min(0).max(100000).nullable(), proposed:z.number().min(0).max(100000).nullable(), activity:z.enum(["indoor","shift","review"]) }).strict().optional()
 }).strict();
-type BriefResult = { text:string; engine:"Gemini"|"Planner"; model?: string; language: "en"|"hi" };
-export function localBrief(c: BriefContext): BriefResult {
-  
-  
-  return { text: renderBrief(c,allowedFacts(c).slice(0,2),0), engine: "Planner", language: c.lang };
-}
-export async function explain(c: z.infer<typeof briefSchema>, env: Secrets, loader: typeof fetch = fetch): Promise<BriefResult> {
+type BriefResult = { text:string; engine:"Gemini"; model:string; language: "en"|"hi" };
+export async function explain(c: z.infer<typeof briefSchema>, env: Secrets, loader: typeof fetch = fetch): Promise<BriefResult | null> {
   const key = env.GEMINI_API_KEY;
-  if (!key) return localBrief(c);
+  if (!key) return null;
   const evidence = c.evidence;
   const context = {
     household:c.persona, language:c.lang, risk:c.risk, evidence,
@@ -70,7 +65,7 @@ export async function explain(c: z.infer<typeof briefSchema>, env: Secrets, load
     const {selection,model} = result;
     return {text:selection,engine:"Gemini",model,language:c.lang};
   }
-  return localBrief(c);
+  return null;
 }
 function limited(client: string, bucket: string, max: number, now = Date.now()) {
   const key=bucket+":"+client;
@@ -142,13 +137,16 @@ export async function handleApi(req: Request, env: Secrets = {}): Promise<Respon
     const id=JSON.stringify(c), hit=explanations.get(id);
     if(hit && Date.now()-hit.at<(hit.value.model===rankedModels[0] ? 30*60000 : 60000)) return json(hit.value);
     const inFlight = pendingBriefs.get(id);
-    if (inFlight) return json(await inFlight);
-    if(limited(client,"brief",12)) return json(localBrief(c));
+    if (inFlight) {
+      const result = await inFlight;
+      return result ? json(result) : json({error:"Gemini unavailable."},503);
+    }
+    if(limited(client,"brief",12)) return json({error:"Please retry in a minute."},429);
     const generation = explain(c,env).finally(() => pendingBriefs.delete(id));
     pendingBriefs.set(id,generation);
     const result=await generation;
-    if (result.engine === "Gemini") save(explanations,id,{at:Date.now(),value:result});
-    return json(result);
+    if (result) save(explanations,id,{at:Date.now(),value:result});
+    return result ? json(result) : json({error:"Gemini unavailable."},503);
   }
   return json({error:"Unknown endpoint or method."},404);
 }

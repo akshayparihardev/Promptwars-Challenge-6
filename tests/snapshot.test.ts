@@ -38,16 +38,16 @@ test("a fresh forecast is keyboard-readable and a failed refresh withdraws its r
   await expect(page.getByText("Hourly data is unavailable for this day.")).toBeVisible();
 });
 
-test("shows a labelled Hindi fallback and resolves a failed brief request", async ({page}) => {
+test("offers a retry after a failed brief and renders a generated Hindi response", async ({page}) => {
   await page.route("**/api/air?**", route=>route.fulfill({json:fixture}));
   await page.route("**/api/brief", route=>route.request().postDataJSON().lang==="hi"
-    ? route.fulfill({json:{engine:"Planner",text:"ज़रूरी यात्रा अपने तय समय पर रखें।"}})
+    ? route.fulfill({json:{engine:"Gemini",model:"fixture",text:"ज़रूरी यात्रा अपने तय समय पर रखें।"}})
     : route.fulfill({status:503,body:"Unavailable"}));
   await page.goto("/");
-  await expect(page.getByText("Rule-based planner")).toBeVisible();
+  await expect(page.getByRole("button",{name:"Retry explanation"})).toBeVisible();
   await page.getByRole("combobox",{name:"Briefing language"}).selectOption("hi");
   await expect(page.getByText("ज़रूरी यात्रा अपने तय समय पर रखें।")).toHaveAttribute("lang","hi");
-  await expect(page.getByText("Rule-based planner")).toBeVisible();
+  await expect(page.getByText("Gemini · fixture")).toBeVisible();
 });
 test("unchanged decisions reuse a generated explanation across air refreshes", async ({page}) => {
   let readings = 0, briefs = 0;

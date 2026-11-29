@@ -15,9 +15,9 @@ for (const [name, status, body, headers] of [
     expect((await handleApi(request)).status).toBe(status);
   });
 }
-test("missing Gemini credentials returns a labelled local explanation", async () => {
+test("missing Gemini credentials returns a service-unavailable response", async () => {
   const response = await handleApi(new Request(url,{method:"POST",body:JSON.stringify(valid),headers:{"content-type":"application/json"}}));
-  expect(await response.json()).toMatchObject({engine:"Planner", language:"en"});
+  expect(response.status).toBe(503);
 });
 test("production pages restrict framing, plugins and cross-origin forms", async ({request}) => {
   const response = await request.get("/");

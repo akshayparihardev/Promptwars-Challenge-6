@@ -27,9 +27,9 @@ it("uses the key's ranked text models, moves past quota errors and skips exhaust
   expect(attempts.slice(3)).toEqual(["gemini-3.5-flash-lite"]);
 });
 
-it("uses the rule-based brief if no eligible model is available", async () => {
+it("returns no generated brief if no eligible model is available", async () => {
   let calls = 0; const loader = async () => { calls++; return Response.json({models:[]}); };
-  expect(await explain({persona:"family",risk:"unknown",window:false,lang:"en"},{GEMINI_API_KEY:"test-key"},loader)).toMatchObject({engine:"Planner"});
+  expect(await explain({persona:"family",risk:"unknown",window:false,lang:"en"},{GEMINI_API_KEY:"test-key"},loader)).toBeNull();
   expect(calls).toBe(1);
 });
 
