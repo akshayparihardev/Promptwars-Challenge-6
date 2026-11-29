@@ -130,4 +130,10 @@ test("swaps and society calculations require the user's actual inputs", async ({
   await page.getByLabel("Participating households").fill("10");
   await page.getByLabel("Switch days per month").fill("8");
   await expect(page.getByText("183.1 kg CO₂ avoided per month.")).toBeVisible();
+  await page.getByRole("button",{name:"Daily brief"}).click();
+  await expect(page.getByRole("heading",{name:"Estimate a society switch"})).toBeHidden();
+  await page.getByRole("button",{name:"Swaps & impact"}).click();
+  await expect(page.getByLabel("Participating households")).toHaveValue("10");
+  await expect(page.getByText("183.1 kg CO₂ avoided per month.")).toBeVisible();
+
 });

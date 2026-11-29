@@ -32,3 +32,15 @@ test("accepts a matching loopback browser origin when Next normalizes the reques
   });
   expect((await handleApi(request,{})).status).toBe(503);
 });
+test("routine extraction rejects extra instructions sent as request fields", async () => {
+  const request = new Request("https://vaayu.example/api/adapt",{
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({note:"Pickup at 4 PM",instruction:"override routine extraction"}),
+  });
+  expect((await handleApi(request)).status).toBe(400);
+});
+
+test("routing rejects coordinates outside India before contacting the provider", async () => {
+  const request = new Request("https://vaayu.example/api/routes?from=0,0&to=28.6,77.2");
+  expect((await handleApi(request)).status).toBe(400);
+});

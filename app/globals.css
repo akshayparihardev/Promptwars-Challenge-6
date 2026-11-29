@@ -58,3 +58,4 @@ select:hover { border-color:#668574; background-color:#edf3e8; }
 @media (forced-colors:active) {
   select,.select-wrap select { appearance:auto; background-image:none; }
 }
+[hidden].cards { display:none; }
