@@ -9,12 +9,23 @@ for (const [name, status, body, headers] of [
   ["malformed JSON", 400, "{", {}],
   ["unexpected context field", 400, JSON.stringify({...valid, prompt:"custom"}), {}],
   ["unsupported content type", 415, JSON.stringify(valid), {"content-type":"text/plain"}],
+  ["misleading JSON content type", 415, JSON.stringify(valid), {"content-type":"text/plain; note=application/json"}],
 ] as const) {
   test(`brief rejects ${name}`, async () => {
     const request = new Request(url,{method:"POST", body, headers:{"content-type":"application/json",...headers}});
     expect((await handleApi(request)).status).toBe(status);
   });
 }
+test("brief rejects invalid UTF-8 before parsing the request", async () => {
+  const request = new Request(url, {
+    method: "POST",
+    headers: {"content-type":"application/json; charset=utf-8"},
+    body: new Uint8Array([34, 255, 34]),
+  });
+  const response = await handleApi(request);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({error:"Invalid JSON."});
+});
 test("missing Gemini credentials returns a service-unavailable response", async () => {
   const response = await handleApi(new Request(url,{method:"POST",body:JSON.stringify(valid),headers:{"content-type":"application/json"}}));
   expect(response.status).toBe(503);
@@ -42,5 +53,10 @@ test("routine extraction rejects extra instructions sent as request fields", asy
 
 test("routing rejects coordinates outside India before contacting the provider", async () => {
   const request = new Request("https://vaayu.example/api/routes?from=0,0&to=28.6,77.2");
+  expect((await handleApi(request)).status).toBe(400);
+});
+
+test("routing rejects endpoints with surplus coordinates", async () => {
+  const request = new Request("https://vaayu.example/api/routes?from=19.07,72.87,1&to=28.6,77.2");
   expect((await handleApi(request)).status).toBe(400);
 });

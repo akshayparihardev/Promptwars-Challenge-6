@@ -90,15 +90,66 @@ function matchesRequestOrigin(origin: string, url: URL, host: string | null) {
   if (url.hostname !== "localhost" || host !== "127.0.0.1:" + url.port) return false;
   return origin === url.protocol + "//" + host;
 }
+
+function parseLocation(name: string, latitude: string | null | undefined, longitude: string | null | undefined) {
+  if (!latitude?.trim() || !longitude?.trim()) return null;
+  const place = placeSchema.safeParse({
+    name,
+    state: "",
+    lat: Number(latitude),
+    lon: Number(longitude),
+  });
+  return place.success ? place.data : null;
+}
+
+function parseRouteLocation(query: URLSearchParams, name: string) {
+  const coordinates = query.get(name)?.split(",");
+  if (coordinates?.length !== 2) return null;
+  return parseLocation(name, coordinates[0], coordinates[1]);
+}
+
+const maxJsonBytes = 1024;
+
+async function readJsonRequest(request: Request): Promise<{body: unknown} | {error: Response}> {
+  const mediaType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (mediaType !== "application/json") return {error: json({error:"JSON required."}, 415)};
+  if (Number(request.headers.get("content-length")) > maxJsonBytes) {
+    return {error: json({error:"Body too large."}, 413)};
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return {error: json({error:"Missing JSON body."}, 400)};
+
+  const decoder = new TextDecoder("utf-8", {fatal: true});
+  let raw = "";
+  let bytesRead = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      bytesRead += value.byteLength;
+      if (bytesRead > maxJsonBytes) {
+        void reader.cancel().catch(() => {});
+        return {error: json({error:"Body too large."}, 413)};
+      }
+      raw += decoder.decode(value, {stream: true});
+    }
+    return {body: JSON.parse(raw + decoder.decode()) as unknown};
+  } catch {
+    void reader.cancel().catch(() => {});
+    return {error: json({error:"Invalid JSON."}, 400)};
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function handleApi(req: Request, env: Secrets = {}): Promise<Response> {
   const url=new URL(req.url), path=url.pathname;
   const client=(req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip") || "shared").slice(0,80);
   if (path==="/api/air" && req.method==="GET") {
-    const a=url.searchParams.get("lat"), b=url.searchParams.get("lon");
-    const lat=Number(a), lon=Number(b);
-    if (!a?.trim() || !b?.trim() || !Number.isFinite(lat) || !Number.isFinite(lon) || lat<6 || lat>38 || lon<67 || lon>98.5) return json({error:"Choose an Indian city."},400);
+    const place = parseLocation(places.family.name, url.searchParams.get("lat"), url.searchParams.get("lon"));
+    if (!place) return json({error:"Choose an Indian city."},400);
     if (limited(client,"air",60)) return json({error:"Please retry in a minute."},429);
-    const data=await snapshotFor({...places.family,lat,lon},env);
+    const data = await snapshotFor(place, env);
     return json(data);
   }
   if(path==="/api/cities" && req.method==="GET"){
@@ -108,28 +159,19 @@ export async function handleApi(req: Request, env: Secrets = {}): Promise<Respon
     return json({cities:await findCities(q)},200,"public, max-age=600");
   }
   if (path === "/api/routes" && req.method === "GET") {
-    const points = ["from","to"].map(name => {
-      const pair = url.searchParams.get(name)?.split(",");
-      return placeSchema.safeParse({name,state:"",lat:Number(pair?.[0]),lon:Number(pair?.[1])});
-    });
-    const [from,to] = points;
-    if (!from.success || !to.success || cityKey(from.data) === cityKey(to.data)) return json({error:"Choose two different locations."},400);
+    const from = parseRouteLocation(url.searchParams, "from");
+    const to = parseRouteLocation(url.searchParams, "to");
+    if (!from || !to || cityKey(from) === cityKey(to)) return json({error:"Choose two different locations."},400);
     if (limited(client,"routes",8)) return json({error:"Please retry in a minute."},429);
-    const routes = await loadRoads(from.data,to.data).catch(() => null);
+    const routes = await loadRoads(from, to).catch(() => null);
     return routes ? json({routes},200,"public, max-age=600") : json({error:"Routing is temporarily unavailable."},503);
   }
   if ((path==="/api/brief" || path==="/api/adapt") && req.method==="POST") {
     const origin=req.headers.get("origin");
     if(origin && !matchesRequestOrigin(origin,url,req.headers.get("host"))) return json({error:"Origin mismatch."},403);
-    if(!req.headers.get("content-type")?.includes("application/json")) return json({error:"JSON required."},415);
-    if(Number(req.headers.get("content-length") || "0")>1024) return json({error:"Body too large."},413);
-    const reader=req.body?.getReader();
-    if(!reader) return json({error:"Missing brief."},400);
-    const decoder=new TextDecoder(); let raw="",size=0;
-    for (;;) {const next=await reader.read(); if(next.done) break; size+=next.value.byteLength; if(size>1024){await reader.cancel();return json({error:"Body too large."},413);} raw+=decoder.decode(next.value,{stream:true});}
-    raw+=decoder.decode();
-    let body: unknown;
-    try {body=JSON.parse(raw);}catch{return json({error:"Invalid JSON."},400);}
+    const payload = await readJsonRequest(req);
+    if ("error" in payload) return payload.error;
+    const {body} = payload;
     if (path === "/api/adapt") {
       const parsed = z.object({note:z.string().trim().min(3).max(240)}).strict().safeParse(body);
       if (!parsed.success) return json({error:"Enter a routine in 3 to 240 characters."},400);
