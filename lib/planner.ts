@@ -1,4 +1,5 @@
-import { clockTime, HOUR, localDay, localHour, planDay, type Profile, type Snapshot, type Hour } from "./model";
+import { outdoorExposure } from "./impact";
+import { clockTime, localDay, localHour, planDay, type Profile, type Snapshot, type Hour } from "./model";
 export type Risk = "unknown" | "lower" | "caution" | "high";
 export type Action = { title: string; why: string; impact: string; greener: string };
 export type Slot = { start: number; end: number; mean: number };
@@ -11,13 +12,16 @@ export function riskFor(s: Snapshot, p: Pick<Profile, "sensitive">): Risk {
   if (aqi == null || s.index?.partial || aqi > 100 || (p.sensitive && aqi > 50)) return "caution";
   return "lower";
 }
-export function lowerWindow(rows: Hour[], now: number, day = planDay(now)): Slot | null {
+export function lowerWindow(rows: Hour[], now: number, day = planDay(now), minutes = 120, earliestHour = 7): Slot | null {
+  if (minutes <= 0) return null;
   let best: Slot | null = null;
-  for (let i = 0; i < rows.length - 1; i++) {
-    const a = rows[i], b = rows[i + 1];
-    if (a.pm25 === null || b.pm25 === null || b.at - a.at !== HOUR || a.at < now || localDay(a.at) !== day || localDay(b.at) !== day || localHour(a.at) < 7 || localHour(b.at) >= 18) continue;
-    const mean = (a.pm25 + b.pm25) / 2;
-    if (!best || mean < best.mean) best = { start: a.at, end: b.at + HOUR, mean };
+  for (const row of rows) {
+    const end = row.at + minutes * 60000;
+    if (row.at < now || localDay(row.at) !== day || localDay(end - 1) !== day || localHour(row.at) < earliestHour) continue;
+    const exposure = outdoorExposure(rows,row.at,minutes);
+    if (exposure === null) continue;
+    const mean = exposure * 60 / minutes;
+    if (!best || mean < best.mean) best = {start:row.at,end,mean};
   }
   return best;
 }
@@ -30,7 +34,7 @@ const tasks = {
 export function dailyPlan(s: Snapshot, p: Profile, now: number, earliestOutdoorHour = 0) {
   const risk = riskFor(s, p);
   const task = tasks[p.persona];
-  const candidate = s.stale || !s.source ? null : lowerWindow(s.hours.filter(row => localHour(row.at) >= earliestOutdoorHour), now, localDay(now));
+  const candidate = s.stale || !s.source ? null : lowerWindow(s.hours, now, planDay(now), p.outdoorMin, Math.max(7, earliestOutdoorHour));
   const window = risk === "high" || risk === "unknown" || (candidate && (candidate.mean > 120 || p.outdoorMin * 60000 > candidate.end - candidate.start)) ? null : candidate;
   const fixedTime = String(p.fixedHour % 12 || 12) + (p.fixedHour < 12 ? " am" : " pm");
   const title = risk === "unknown" ? "Check the air before heading out." :
@@ -38,7 +42,7 @@ export function dailyPlan(s: Snapshot, p: Profile, now: number, earliestOutdoorH
     risk === "caution" ? "Keep outdoor plans flexible." : "Plan around the clearer hours.";
   const summary = risk === "unknown" ? "Current local conditions need an update. Keep essential plans, and recheck before moving outdoor activity." :
     risk === "high" ? "Keep your " + task.fixed + " at " + fixedTime + ". Choose " + task.indoor + " in place of " + task.activity + "." :
-    "Keep your " + task.fixed + " at " + fixedTime + ". " + (window ? "Move flexible outdoor time toward the lower-pollution forecast window." : "Check the forecast again before adding outdoor time.");
+    "Keep your " + task.fixed + " at " + fixedTime + ". " + (window ? "The lowest forecast PM2.5 for your activity is around " + clockTime(window.start) + " IST " + (localDay(window.start) === localDay(now) ? "today." : "tomorrow.") : "No forecast slot fits your activity and the planner’s pollution limit.");
   const routine: Action = { title: risk === "high" ? "Move " + task.activity + " indoors" : "Plan around your " + task.fixed,
     why: summary, impact: risk === "high" ? "Your " + p.outdoorMin + " planned outdoor minutes can be moved indoors." : (window ? "Lower forecast PM2.5 from " + clockTime(window.start) + " to " + clockTime(window.end) + " IST." : "The fixed trip stays at " + fixedTime + "."),
     greener: "Combine an errand with a trip you already need." };

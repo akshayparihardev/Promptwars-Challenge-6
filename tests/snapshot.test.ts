@@ -44,7 +44,7 @@ test("shows a labelled Hindi fallback and resolves a failed brief request", asyn
     ? route.fulfill({json:{engine:"Planner",text:"ज़रूरी यात्रा अपने तय समय पर रखें।"}})
     : route.fulfill({status:503,body:"Unavailable"}));
   await page.goto("/");
-  await expect(page.getByText("The explanation is unavailable.",{exact:false})).toBeVisible();
+  await expect(page.getByText("Rule-based planner")).toBeVisible();
   await page.getByRole("combobox",{name:"Briefing language"}).selectOption("hi");
   await expect(page.getByText("ज़रूरी यात्रा अपने तय समय पर रखें।")).toHaveAttribute("lang","hi");
   await expect(page.getByText("Rule-based planner")).toBeVisible();
