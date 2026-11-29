@@ -1,29 +1,56 @@
 # Vaayu
 
-An India-focused air planner for families, commuters, seniors and students. Choose a city or open the household selector for four preset journeys. The daily brief combines a timestamped local reading, a regional hourly forecast and household actions. Indoor Lab compares smoke CADR with room volume. Swaps & impact compares operational travel carbon and the outdoor portion of a journey.
+Vaayu helps Indian families and communities decide when to shift outdoor activities, how to improve room filtration, and what changes when they choose a different commute.
+
+[Live app](https://promptwars-challenge-6-umber.vercel.app/)
+
+## Try it
+
+1. Search for an Indian city or use your device location. The dashboard refreshes local air and weather data automatically and shows the air-data source and timestamp.
+2. Open **Adapt my day** and enter “Pickup 4 PM fixed hai. Walk 5 PM ke baad, 30 minutes.” Gemini extracts editable routine constraints. Review and apply them to update your plan.
+3. Open **Why this plan?** to read a Gemini explanation in English or Hindi. If generation fails, the card offers a retry.
+4. Use **Indoor Lab** to compare your purifier’s smoke CADR with room volume. Use **Compare a road trip** to inspect road alternatives, estimated time and per-person CO₂. Enter fuel price and mileage to estimate fuel cost.
+5. Enter your trips in **Swaps & Impact** to compare round-trip emissions and estimated outdoor exposure. Add participating households and switch days for a monthly estimate, or use School mode to assess a scheduled outdoor session.
+
+## How it works
+
+- **Air data.** The app uses fresh nearby OpenAQ particulate readings when configured and available, and CAMS Global via Open-Meteo for regional forecasts. The AQI estimate is marked partial when pollutant coverage is insufficient. Previous readings are labelled stale when an update fails, and forecast-based recommendations are withdrawn.
+- **Outdoor exposure.** The estimate integrates forecast PM₂.₅ over the selected outdoor minutes. It represents ambient exposure over time. Indoor and in-vehicle concentrations require separate measurements.
+- **Road trips.** OSRM provides driving geometry, distance and estimated duration. Vaayu computes per-person operational CO₂ using cited factors and estimates fuel cost from user inputs. The map does not include live traffic, tolls, or street-level pollution.
+- **Indoor filtration.** Smoke CADR divided by room volume estimates equivalent clean-air changes per hour. Room concentration depends on factors including outdoor infiltration, indoor sources and purifier placement.
+- **Gemini.** The server extracts routine constraints as validated JSON and generates explanations from the planner’s evidence. The user reviews extracted changes before applying them. TypeScript computes AQI, exposure, CADR and emissions. The server keeps the API key private and tries eligible models in ranked order.
 
 ## Run locally
 
-Use Node.js 22.13 or newer. Run `npm ci`, then `npm run dev`. The default app opens at http://localhost:3000. Run `npm run typecheck`, `npm run lint` and `npm run build`, then `npm test` against the production build. Browser tests use installed Edge on Windows. On Linux install Chromium with `npx playwright install --with-deps chromium`. Vercel can deploy this folder as a Next.js project.
+Use Node.js 22.13 or newer.
 
-Copy .env.example to .env.local to enable the optional server-side integrations. OPENAQ_API_KEY enables station lookup. GEMINI_API_KEY enables constrained Gemini brief composition. The server discovers key-accessible models and uses free-tier text models in descending preference, starting with Gemini 4 Hydrogen. It automatically moves down the list on quota exhaustion or provider errors. Keep the Gemini project on the Free tier for free usage. Without credentials, Open-Meteo supplies real modelled data and the interface labels the deterministic explanation “Planner”.
+```bash
+npm ci
+npm run dev
+```
 
-## Method
+Open http://localhost:3000. Copy `.env.example` to `.env.local` and set `GEMINI_API_KEY` for routine extraction and explanations. Optionally set `OPENAQ_API_KEY` for station lookups. On Vercel, configure these variables on the server and use the Next.js framework preset.
 
-The server searches for fresh OpenAQ particulate readings within 25 km and three hours. The regional fallback uses CAMS Global via Open-Meteo. A cached reading can be shown for up to 24 hours with a stale label and without an outdoor forecast window. The India AQI estimate covers the available PM2.5, PM10, NO₂ and SO₂ series. Each needs 16 distinct valid hourly buckets within 24 hours. Fewer than three pollutants or absence of a particle species produces a partial sub-index. The regional model cannot resolve a particular street.
+## Verify
 
-Outdoor exposure integrates ambient PM2.5 times reported outdoor duration. It excludes vehicle cabins and indoor air. Carbon factors include study year, units and geographic scope in lib/evidence.ts. Household count scales monthly absolute changes. CADR divided by room volume gives equivalent clean-air changes per hour.
+```bash
+npm run lint
+npm run typecheck
+npm run build
+npm test
+```
 
-Gemini writes a short explanation of the plan using the household category, source type, recommended activity and computed outdoor exposure comparison. The server validates the reply shape and rejects digits, links, and selected unsupported claims. Measurements and impact values are rendered directly by the engine.
+Playwright uses installed Edge on Windows. On Linux, install Chromium with `npx playwright install --with-deps chromium`. Checks cover AQI and exposure calculations, input validation, Gemini fallback across models, responsive layouts, keyboard access and stale data.
 
-## Sources
+## Data and methods
 
 - [CPCB AQI methodology](https://www.airquality.cpcb.gov.in/ccr_docs/How_AQI_Calculated.pdf)
-- [Open-Meteo and CAMS data](https://open-meteo.com/en/docs/air-quality-api)
+- [Open-Meteo and CAMS air-quality data](https://open-meteo.com/en/docs/air-quality-api)
 - [OpenAQ](https://docs.openaq.org/)
+- [OSRM routing](https://project-osrm.org/) and [OpenStreetMap](https://www.openstreetmap.org/copyright)
 - [NCDC public health guidance](https://ncdc.mohfw.gov.in/uploads/pdf/air7.pdf)
 - [AHAM filtration sizing](https://ahamverifide.org/ach-faq/)
 - [TERI Delhi transport study](https://www.teriin.org/sites/default/transport/Per_passenger_emission_in_Delhi_Different_Modes.pdf)
 - [India GHG Program road transport study](https://indiaghgp.org/sites/default/files/Road%20Transport%20Technical%20Paper.pdf)
 
-The Delhi skyline is an original AI-generated editorial illustration. Future work includes full Hindi navigation and a community action kit.
+Built for **PromptWars Virtual Challenge 6 — Urban Air Quality Assistant**.
